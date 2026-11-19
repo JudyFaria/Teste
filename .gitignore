@@ -3,12 +3,9 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-data/*.json
-data/*.tmp
-data/*.csv
 *.pem
 scrapers/
-# contas: hashes de senha, sessões e dados pessoais nunca vão para o git
-data/login/
-data/usuarios/
-data/oferta_disciplinas/
+
+# data/ inteiro fica fora do git (contas, sessões, ofertas); só a pasta vazia é mantida
+data/*
+!data/.gitkeep
