@@ -5,8 +5,10 @@ __pycache__/
 venv/
 data/*.json
 data/*.tmp
+data/*.csv
 *.pem
 scrapers/
 # contas: hashes de senha, sessões e dados pessoais nunca vão para o git
 data/login/
 data/usuarios/
+data/oferta_disciplinas/
