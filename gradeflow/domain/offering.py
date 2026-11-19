@@ -79,9 +79,11 @@ class ClassSection:
             errors["code"] = "Informe o código da turma."
         if not TERM_RE.match(self.term or ""):
             errors["term"] = "Período letivo inválido (ex.: 2026.2)."
-        if self.capacity is None or self.capacity <= 0:
-            errors["capacity"] = ("A capacidade de vagas deve ser maior "
-                                  "que zero.")
+        # 0 é aceito (turma sem vagas, como vem da oferta oficial); a
+        # coordenação só cadastra turmas com vagas (OfferingService).
+        if self.capacity is None or self.capacity < 0:
+            errors["capacity"] = ("A capacidade de vagas não pode ser "
+                                  "negativa.")
         if not self.slots:
             errors["slots"] = "Informe ao menos um dia e horário."
         if errors:

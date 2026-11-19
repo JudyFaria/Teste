@@ -1,7 +1,7 @@
 """Controle de oferta de turmas pela coordenação (UC04, 4.7)."""
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Iterable, Optional
 
 from gradeflow.application.context import Repositories
 from gradeflow.application.enrollment import present_section
@@ -12,7 +12,6 @@ from gradeflow.domain.offering import (
 )
 from gradeflow.domain.shared import (
     ConfirmationRequired, NotFoundError, PermissionDenied, ValidationError,
-    new_id,
 )
 
 
@@ -43,44 +42,100 @@ class OfferingService:
         terms = set(self.repos.sections.terms()) | {self.default_term}
         return sorted(terms, reverse=True)
 
+    def _discipline_info(self) -> dict[str, dict]:
+        """Catálogo (grades) + disciplinas presentes na oferta."""
+        info = {code: dict(data) for code, data in
+                self.repos.sections.offered_disciplines().items()}
+        for disc in self.repos.disciplines.all().values():
+            entry = info.setdefault(disc.id, {})
+            entry.update(name=disc.name, credits=disc.credits)
+        for code, entry in info.items():
+            entry.setdefault("department", code[:3])
+            entry.setdefault("name", code)
+            entry.setdefault("credits", 0)
+        return info
+
     def disciplines(self, user: User) -> list[dict]:
         self.ensure_coordinator(user)
-        items = sorted(self.repos.disciplines.all().values(),
-                       key=lambda d: d.name)
-        return [{"id": d.id, "name": d.name, "credits": d.credits}
-                for d in items]
+        items = [{"id": code, **data}
+                 for code, data in self._discipline_info().items()]
+        return sorted(items, key=lambda d: (normalize(d["name"]), d["id"]))
 
-    def list(self, user: User, term: str, query: str = "") -> list[dict]:
-        """Turmas do período letivo, com busca por disciplina (RF-49)."""
+    def departments(self, user: User, term: Optional[str] = None
+                    ) -> list[dict]:
+        """Departamentos com turmas (no período, se informado)."""
         self.ensure_coordinator(user)
-        disciplines = self.repos.disciplines.all()
+        counts: dict[str, int] = {}
+        sections = (self.repos.sections.for_term(term) if term else
+                    [s for t in self.repos.sections.terms()
+                     for s in self.repos.sections.for_term(t)])
+        info = self._discipline_info()
+        for section in sections:
+            dept = self._department(section, info)
+            counts[dept] = counts.get(dept, 0) + 1
+        return [{"code": d, "sections": n} for d, n in sorted(counts.items())]
+
+    def _department(self, section: ClassSection, info: dict) -> str:
+        return (self.repos.sections.details(section.id).get("department")
+                or info.get(section.discipline_id, {}).get("department")
+                or section.discipline_id[:3])
+
+    def list(self, user: User, term: str, query: str = "",
+             departments: Iterable[str] = (), day: str = "") -> list[dict]:
+        """Turmas do período letivo (RF-49), filtradas por nome ou código
+        da disciplina, código da turma, departamentos e dia da semana."""
+        self.ensure_coordinator(user)
+        info = self._discipline_info()
         needle = normalize(query)
+        depts = {d.strip().upper() for d in departments if d.strip()}
+        day = (day or "").strip().upper()
         rows = []
         for section in self.repos.sections.for_term(term):
-            disc = disciplines.get(section.discipline_id)
-            name = disc.name if disc else section.discipline_id
-            if needle and needle not in normalize(name) \
-                    and needle not in section.discipline_id.lower():
+            disc = info.get(section.discipline_id, {})
+            name = disc.get("name") or section.discipline_id
+            extra = self.repos.sections.details(section.id)
+            dept = self._department(section, info)
+            if depts and dept not in depts:
+                continue
+            if day and all(s.day.value != day for s in section.slots):
+                continue
+            if needle and not any(needle in normalize(text) for text in (
+                    name, extra.get("short_name", ""),
+                    section.discipline_id, section.code)):
                 continue
             data = present_section(
                 section, self.repos.enrollments.count_for_section(section.id))
-            data["discipline_name"] = name
+            data.update(discipline_name=name, department=dept,
+                        credits=extra.get("credits", disc.get("credits", 0)),
+                        professors=extra.get("professors", []),
+                        rooms=extra.get("rooms", []))
             rows.append(data)
-        return sorted(rows, key=lambda r: (r["discipline_name"], r["code"]))
+        return sorted(rows, key=lambda r: (normalize(r["discipline_name"]),
+                                           r["discipline_id"], r["code"]))
 
-    def _build(self, section_id: str, data: SectionData) -> ClassSection:
-        if self.repos.disciplines.get(data.discipline_id) is None:
+    def _build(self, section_id: Optional[str],
+               data: SectionData) -> ClassSection:
+        if data.discipline_id not in self._discipline_info():
             raise ValidationError("Selecione uma disciplina válida.",
                                   {"discipline_id": "Disciplina inválida."})
+        if data.capacity is None or data.capacity <= 0:
+            raise ValidationError(
+                "Corrija os dados da turma.",
+                {"capacity": "A capacidade de vagas deve ser maior que "
+                             "zero."})
         try:
             slots = tuple(TimeSlot(Weekday(s["day"]), s["start"], s["end"])
                           for s in data.slots)
         except (KeyError, ValueError, TypeError):
             raise ValidationError("Dia ou horário inválido.",
                                   {"slots": "Dia ou horário inválido."})
-        return ClassSection(section_id, data.discipline_id,
-                            (data.code or "").strip().upper(),
-                            (data.term or "").strip(), data.capacity, slots)
+        code = (data.code or "").strip().upper()
+        term = (data.term or "").strip()
+        if section_id is None:
+            section_id = self.repos.sections.next_id(
+                data.discipline_id, code, term)
+        return ClassSection(section_id, data.discipline_id, code, term,
+                            data.capacity, slots)
 
     def _check_conflicts(self, section: ClassSection) -> list[str]:
         siblings = [s for s in self.repos.sections.for_term(section.term)
@@ -100,7 +155,7 @@ class OfferingService:
                confirm: bool = False) -> dict:
         """Cadastra uma turma (RF-50 a RF-52, RF-55)."""
         self.ensure_coordinator(user)
-        section = self._build(new_id(), data)
+        section = self._build(None, data)
         warnings = self._check_conflicts(section)
         if warnings and not confirm:
             raise ConfirmationRequired(" ".join(warnings),
@@ -141,41 +196,79 @@ class OfferingService:
         return present_section(
             section, self.repos.enrollments.count_for_section(section_id))
 
-    def demand(self, user: User, term: Optional[str] = None) -> dict:
-        """Matrículas agregadas por turma e disciplina (RF-54, RN-13).
+    def demand(self, user: User, term: Optional[str] = None,
+               query: str = "", departments: Iterable[str] = ()) -> dict:
+        """Matrículas agregadas por turma e disciplina (RF-54, RN-13),
+        filtradas por nome/código e departamentos.
 
         O aluno é identificado apenas pelo número de matrícula.
         """
         self.ensure_coordinator(user)
         term = term or self.default_term
-        disciplines = self.repos.disciplines.all()
-        sections = {s.id: s for s in self.repos.sections.for_term(term)}
+        info = self._discipline_info()
+        needle = normalize(query)
+        depts = {d.strip().upper() for d in departments if d.strip()}
+        sections = {}
+        for s in self.repos.sections.for_term(term):
+            name = info.get(s.discipline_id, {}).get("name", s.discipline_id)
+            dept = self._department(s, info)
+            if depts and dept not in depts:
+                continue
+            if needle and not any(needle in normalize(text) for text in (
+                    name, s.discipline_id, s.code)):
+                continue
+            sections[s.id] = (s, name, dept)
         per_section: dict[str, list[str]] = {sid: [] for sid in sections}
         for enr in self.repos.enrollments.for_term(term):
+            if enr.section_id not in sections:
+                continue
             student = self.repos.users.get(enr.student_id)
-            per_section.setdefault(enr.section_id, []).append(
+            per_section[enr.section_id].append(
                 student.registration if student else "—")
         by_section, by_discipline = [], {}
         for sid, regs in per_section.items():
-            section = sections.get(sid)
-            if section is None:
-                continue
-            disc = disciplines.get(section.discipline_id)
-            name = disc.name if disc else section.discipline_id
+            section, name, dept = sections[sid]
             by_section.append({
                 "section_id": sid, "code": section.code,
                 "discipline_id": section.discipline_id,
-                "discipline_name": name, "capacity": section.capacity,
-                "enrolled": len(regs), "registrations": sorted(regs),
+                "discipline_name": name, "department": dept,
+                "capacity": section.capacity, "enrolled": len(regs),
+                "available": max(0, section.capacity - len(regs)),
+                "occupancy": _occupancy(len(regs), section.capacity),
+                "registrations": sorted(regs),
             })
             agg = by_discipline.setdefault(section.discipline_id, {
                 "discipline_id": section.discipline_id,
-                "discipline_name": name, "sections": 0, "enrolled": 0,
-                "capacity": 0})
+                "discipline_name": name, "department": dept,
+                "sections": 0, "enrolled": 0, "capacity": 0})
             agg["sections"] += 1
             agg["enrolled"] += len(regs)
             agg["capacity"] += section.capacity
-        by_section.sort(key=lambda r: (r["discipline_name"], r["code"]))
-        return {"term": term, "by_section": by_section,
-                "by_discipline": sorted(by_discipline.values(),
-                                        key=lambda r: r["discipline_name"])}
+        for agg in by_discipline.values():
+            agg["available"] = max(0, agg["capacity"] - agg["enrolled"])
+            agg["occupancy"] = _occupancy(agg["enrolled"], agg["capacity"])
+        by_section.sort(key=lambda r: (normalize(r["discipline_name"]),
+                                       r["code"]))
+        enrolled = sum(r["enrolled"] for r in by_section)
+        capacity = sum(r["capacity"] for r in by_section)
+        return {
+            "term": term,
+            "summary": {
+                "sections": len(by_section),
+                "disciplines": len(by_discipline),
+                "enrolled": enrolled, "capacity": capacity,
+                "occupancy": _occupancy(enrolled, capacity),
+                "full_sections": sum(1 for r in by_section
+                                     if r["capacity"]
+                                     and r["enrolled"] >= r["capacity"]),
+            },
+            "by_section": by_section,
+            "by_discipline": sorted(
+                by_discipline.values(),
+                key=lambda r: normalize(r["discipline_name"])),
+        }
+
+
+def _occupancy(enrolled: int, capacity: int) -> Optional[float]:
+    """Fração das vagas ocupada (None quando a turma não tem vagas)."""
+    return round(enrolled / capacity, 4) if capacity else None

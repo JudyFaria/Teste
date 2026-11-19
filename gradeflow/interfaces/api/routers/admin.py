@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from gradeflow.application.offering import SectionData
 from gradeflow.domain.accounts import User
@@ -30,11 +30,22 @@ def disciplines(user: User = Depends(current_user),
     return c.offering.disciplines(user)
 
 
+@router.get("/departments")
+def departments(term: Optional[str] = None,
+                user: User = Depends(current_user),
+                c: Container = Depends(get_container)):
+    return c.offering.departments(user, term)
+
+
 @router.get("/sections")
 def list_sections(term: str, q: str = "",
+                  dept: list[str] = Query(default=[]), day: str = "",
                   user: User = Depends(current_user),
                   c: Container = Depends(get_container)):
-    return c.offering.list(user, term, q)
+    """``dept`` pode ser repetido (``?dept=INF&dept=MAT``) ou separado
+    por vírgulas (``?dept=INF,MAT``)."""
+    depts = [d for item in dept for d in item.split(",")]
+    return c.offering.list(user, term, q, depts, day)
 
 
 @router.get("/sections/{section_id}")
@@ -57,6 +68,9 @@ def update_section(section_id: str, body: SectionIn,
 
 
 @router.get("/demand")
-def demand(term: Optional[str] = None, user: User = Depends(current_user),
+def demand(term: Optional[str] = None, q: str = "",
+           dept: list[str] = Query(default=[]),
+           user: User = Depends(current_user),
            c: Container = Depends(get_container)):
-    return c.offering.demand(user, term)
+    depts = [d for item in dept for d in item.split(",")]
+    return c.offering.demand(user, term, q, depts)

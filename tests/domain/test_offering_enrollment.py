@@ -32,10 +32,10 @@ def test_invalid_time_slot(start, end):
         TimeSlot(Weekday.SEG, start, end)
 
 
-@pytest.mark.parametrize("capacity", [0, -5])
-def test_capacity_must_be_positive(capacity):
+def test_capacity_cannot_be_negative():
     with pytest.raises(ValidationError):
-        section("s1", capacity=capacity)
+        section("s1", capacity=-5)
+    assert section("s2", capacity=0).capacity == 0  # turma sem vagas
 
 
 def test_section_needs_slot_and_code():

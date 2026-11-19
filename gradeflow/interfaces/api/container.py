@@ -18,6 +18,9 @@ from gradeflow.application.saved_plans import SavedPlanService
 from gradeflow.infrastructure import repositories as r
 from gradeflow.infrastructure.import_puc import CATALOG, load_puc_data
 from gradeflow.infrastructure.json_db import JsonDatabase
+from gradeflow.infrastructure.oferta_csv import (
+    OFFERING_DIR, CsvSectionRepository,
+)
 from gradeflow.infrastructure.security import Pbkdf2PasswordHasher
 from gradeflow.infrastructure.seed import ensure_seeded
 from gradeflow.infrastructure.xlsx_reader import OpenpyxlSpreadsheetReader
@@ -87,7 +90,7 @@ class Container:
             plans=r.JsonPlanRepository(self.db),
             pending=r.JsonPendingRepository(self.db),
             saved_plans=r.JsonSavedPlanRepository(self.db),
-            sections=r.JsonSectionRepository(self.db),
+            sections=self._sections_repo(puc),
             enrollments=r.JsonEnrollmentRepository(self.db),
             atomic=self.db.transaction,
         )
@@ -103,3 +106,15 @@ class Container:
         self.saved_plans = SavedPlanService(self.repos, self.planning,
                                             self.clock)
         self.offering = OfferingService(self.repos, term)
+
+    def _sections_repo(self, puc: bool):
+        """Oferta de turmas: ``data/oferta_disciplinas/*.csv`` quando a
+        pasta existe (dados reais); senão, o banco JSON."""
+        folder = self.settings.source_dir / OFFERING_DIR
+        if puc and folder.is_dir():
+            repo = CsvSectionRepository(
+                folder, self.db.collection("statuses"))
+            log.info("Oferta carregada de %s (%d turmas ignoradas).",
+                     folder, len(repo.warnings))
+            return repo
+        return r.JsonSectionRepository(self.db)

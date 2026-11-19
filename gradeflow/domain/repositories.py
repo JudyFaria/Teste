@@ -9,6 +9,7 @@ from gradeflow.domain.enrollment import Enrollment
 from gradeflow.domain.offering import ClassSection, SectionStatus
 from gradeflow.domain.planning import Plan
 from gradeflow.domain.saved_plans import SavedPlan
+from gradeflow.domain.shared import new_id
 
 
 class UserRepository(ABC):
@@ -128,6 +129,20 @@ class SectionRepository(ABC):
 
     @abstractmethod
     def statuses(self) -> list[SectionStatus]: ...
+
+    def next_id(self, discipline_id: str, code: str, term: str) -> str:
+        """Id para uma turma nova."""
+        return new_id()
+
+    def details(self, section_id: str) -> dict:
+        """Dados extras da turma na fonte (departamento, professores,
+        salas...)."""
+        return {}
+
+    def offered_disciplines(self) -> dict[str, dict]:
+        """Disciplinas que aparecem na oferta e talvez não estejam no
+        catálogo: código -> {name, credits, department}."""
+        return {}
 
 
 class EnrollmentRepository(ABC):

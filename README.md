@@ -25,7 +25,8 @@ uvicorn gradeflow.interfaces.api.app:app --reload
 | `data/login/credenciais.json`  | e-mail, usuário e hash da senha (PBKDF2-SHA256 com salt)        |
 | `data/login/sessoes.json`      | sessões abertas (só o hash SHA-256 do token)                    |
 | `data/usuarios/<id>.json`      | tudo de um usuário: perfil, cursos, planejamento (matérias por período), "falta cursar", planejamentos salvos e matrículas |
-| `data/gradeflow.json`          | oferta de turmas cadastrada pela coordenação                    |
+| `data/oferta_disciplinas/<DEP>.csv` | oferta de turmas, um arquivo por departamento (fonte; a coordenação grava aqui) |
+| `data/gradeflow.json`          | status de turma (e a oferta, no modo `demo`)                    |
 
 O catálogo (cursos, grades e disciplinas) não é copiado para o banco: a
 cada inicialização ele é lido direto de `grade_*.json` e
@@ -77,6 +78,27 @@ python scrapers/info_disciplina.py                  # requisitos/ementas (lento)
 ```
 
 Para conferir a carga e ver os avisos: `python -m gradeflow.infrastructure.import_puc`.
+
+### Oferta de turmas
+
+A oferta fica em `data/oferta_disciplinas/<DEP>.csv` (`DEP` = departamento
+que oferece a turma), uma linha por horário de cada turma, com as colunas de
+`turmas_horarios.csv` (`periodo` `20261` = período `2026.1`; vários
+professores separados por `|`). Os arquivos são lidos ao iniciar; turmas
+criadas ou editadas na tela da coordenação são gravadas no arquivo do
+departamento. Na tela, as turmas podem ser filtradas por nome/código,
+departamentos (vários) e dia da semana.
+
+Para regerar a pasta a partir de um CSV único (elimina linhas repetidas e
+cria turma provisória `3WA` para as disciplinas de `lista_materias.json`
+sem turma):
+
+```bash
+python -m gradeflow.infrastructure.oferta_csv dividir data/turmas_horarios.csv \
+    --lista data/lista_materias.json
+```
+
+O período de matrícula dos alunos é `GRADEFLOW_TERM` (padrão `2026.2`).
 
 A carga lê as disciplinas (pré-requisitos OU de E, co-requisitos, ementa)
 e a grade de cada curso; o id do curso vem do nome do arquivo

@@ -82,9 +82,12 @@ export const api = {
   admin: {
     terms: () => request('GET', '/api/admin/terms'),
     disciplines: () => request('GET', '/api/admin/disciplines'),
-    sections: (term, query = '') => request('GET', `/api/admin/sections?${q({ term, q: query })}`),
+    departments: (term) => request('GET', `/api/admin/departments?${q({ term })}`),
+    sections: (term, { query = '', depts = [], day = '' } = {}) =>
+      request('GET', `/api/admin/sections?${q({ term, q: query, dept: depts.join(','), day })}`),
     create: (data) => request('POST', '/api/admin/sections', data),
     update: (id, data) => request('PUT', `/api/admin/sections/${id}`, data),
-    demand: (term) => request('GET', `/api/admin/demand?${q({ term })}`),
+    demand: (term, { query = '', depts = [] } = {}) =>
+      request('GET', `/api/admin/demand?${q({ term, q: query, dept: depts.join(',') })}`),
   },
 };

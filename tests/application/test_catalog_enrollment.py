@@ -279,3 +279,23 @@ def test_demand_identifies_students_only_by_registration(container,
     disc = next(r for r in demand["by_discipline"]
                 if r["discipline_id"] == "INF1007")
     assert disc["enrolled"] == 1 and disc["sections"] == 2
+
+
+def test_demand_filters_by_department_and_name(container, coordinator):
+    demand = container.offering.demand(coordinator, TERM, departments=["inf"])
+    assert demand["by_section"]
+    assert {r["department"] for r in demand["by_section"]} == {"INF"}
+    row = next(r for r in demand["by_section"] if r["code"] == "3YA"
+               and r["discipline_id"] == "INF1007")
+    assert row["available"] == row["capacity"] - 1
+    assert row["occupancy"] == round(1 / row["capacity"], 4)
+    summary = demand["summary"]
+    assert summary["sections"] == len(demand["by_section"])
+    assert summary["enrolled"] == sum(r["enrolled"]
+                                      for r in demand["by_section"])
+
+    by_name = container.offering.demand(coordinator, TERM, query="inf1007")
+    assert {r["discipline_id"] for r in by_name["by_discipline"]} \
+        == {"INF1007"}
+    assert container.offering.demand(
+        coordinator, TERM, departments=["XYZ"])["by_section"] == []
