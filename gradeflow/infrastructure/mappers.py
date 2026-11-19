@@ -11,10 +11,10 @@ from gradeflow.domain.planning import Plan, PlanItem
 from gradeflow.domain.saved_plans import SavedPlan
 
 
-def user_to_doc(user: User) -> dict:
+def user_profile_to_doc(user: User) -> dict:
+    """Dados do usuário (``data/usuarios``), sem nada de login."""
     return {
-        "id": user.id, "email": user.email, "username": user.username,
-        "password_hash": user.password_hash, "role": user.role.value,
+        "id": user.id, "role": user.role.value,
         "registration": user.registration, "cr": user.cr,
         "courses": [{"course_id": c.course_id,
                      "curriculum_id": c.curriculum_id}
@@ -22,12 +22,21 @@ def user_to_doc(user: User) -> dict:
     }
 
 
-def user_from_doc(doc: dict) -> User:
+def user_credentials_to_doc(user: User) -> dict:
+    """Dados de login (``data/login``): identificadores e hash da senha."""
+    return {"user_id": user.id, "email": user.email,
+            "username": user.username,
+            "password_hash": user.password_hash}
+
+
+def user_from_docs(profile: dict, credentials: dict) -> User:
     return User(
-        id=doc["id"], email=doc["email"], username=doc["username"],
-        password_hash=doc["password_hash"], role=Role(doc["role"]),
-        registration=doc.get("registration"), cr=doc.get("cr"),
-        courses=[CourseLink(**c) for c in doc.get("courses", [])],
+        id=profile["id"], email=credentials["email"],
+        username=credentials["username"],
+        password_hash=credentials["password_hash"],
+        role=Role(profile["role"]),
+        registration=profile.get("registration"), cr=profile.get("cr"),
+        courses=[CourseLink(**c) for c in profile.get("courses", [])],
     )
 
 

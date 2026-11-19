@@ -94,3 +94,36 @@ def test_reimport_replaces_course_curricula_and_plans(container):
     assert student.course_link("cc").curriculum_id == "cc-2023"
     view = container.planning.view(student, "cc")
     assert view["curriculum_year"] == 2023
+
+
+def test_load_puc_data_reads_grade_files_and_keeps_plans(tmp_path):
+    import json
+
+    from gradeflow.infrastructure.import_puc import load_puc_data
+    (tmp_path / "grade_ciencia_computacao.json").write_text(
+        json.dumps(GRADE), encoding="utf-8")
+    (tmp_path / "dados_materias.json").write_text(
+        json.dumps(RAW), encoding="utf-8")
+    db = JsonDatabase()
+    db.collection("users")["u"] = {"id": "u", "courses": [
+        {"course_id": "ciencia_computacao",
+         "curriculum_id": "ciencia_computacao-2019"}]}
+    db.collection("users")["v"] = {"id": "v", "courses": [
+        {"course_id": "ciencia_computacao",
+         "curriculum_id": "ciencia_computacao-2023"}]}
+    for uid in ("u", "v"):
+        db.collection("plans")[f"{uid}:ciencia_computacao"] = {
+            "student_id": uid, "course_id": "ciencia_computacao"}
+
+    assert list(load_puc_data(db, tmp_path)) == ["ciencia_computacao"]
+    course = r.JsonCourseRepository(db).get("ciencia_computacao")
+    assert course.name == "Ciência da Computação"
+    assert r.JsonCurriculumRepository(db).get("ciencia_computacao-2023")
+    assert "AP" in db.collection("statuses")
+    # quem estava na grade antiga é revinculado e perde só aquele plano
+    assert db.collection("users")["u"]["courses"][0]["curriculum_id"] == (
+        "ciencia_computacao-2023")
+    assert set(db.collection("plans")) == {"v:ciencia_computacao"}
+    # recarregar (nova inicialização) não apaga nada
+    load_puc_data(db, tmp_path)
+    assert set(db.collection("plans")) == {"v:ciencia_computacao"}

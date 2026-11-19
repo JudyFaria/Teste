@@ -12,7 +12,7 @@ from gradeflow.interfaces.api.container import Container, Settings
 @pytest.fixture
 def container():
     """Aplicação completa sobre banco em memória com os dados de exemplo."""
-    settings = Settings(db_path=None, term="2026.2")
+    settings = Settings(db_path=None, term="2026.2", bootstrap="demo")
     return Container(settings, db=JsonDatabase(),
                      hasher=Pbkdf2PasswordHasher(iterations=1000))
 

@@ -70,9 +70,11 @@ class AccountService:
             if value not in used:
                 return value
 
-    def register(self, email: str, username: str, password: str,
-                 course_id: str) -> tuple[User, str]:
-        """Cria a conta, vincula o curso e carrega a grade (RF-01 a 06)."""
+    def create_account(self, email: str, username: str, password: str,
+                       role: Role = Role.ALUNO,
+                       course_id: str = "") -> User:
+        """Cria a conta com a senha em hash; alunos vinculam um curso e
+        recebem matrícula e planejamento (RF-01 a 06)."""
         email = (email or "").strip().lower()
         username = (username or "").strip()
         validate_registration_data(email, username, password)
@@ -83,16 +85,41 @@ class AccountService:
             errors["username"] = "Este usuário já existe."
         if errors:
             raise ValidationError("Não foi possível criar a conta.", errors)
-        link = self._course_link(course_id)
+        student = role is Role.ALUNO
+        link = self._course_link(course_id) if student else None
         with self.repos.atomic():
             user = User(new_id(), email, username,
-                        self.hasher.hash(password), Role.ALUNO,
-                        registration=self._new_registration(),
-                        courses=[link])
+                        self.hasher.hash(password), role,
+                        registration=(self._new_registration()
+                                      if student else None),
+                        courses=[link] if link else [])
             self.repos.users.add(user)
-            self.planning.ensure_plan(user, course_id)
+            if link:
+                self.planning.ensure_plan(user, course_id)
+        return user
+
+    def register(self, email: str, username: str, password: str,
+                 course_id: str) -> tuple[User, str]:
+        """Cadastro público do aluno, já com sessão aberta (UC01)."""
+        with self.repos.atomic():
+            user = self.create_account(email, username, password,
+                                       Role.ALUNO, course_id)
             token = self._open_session(user)
         return user, token
+
+    def change_password(self, login: str, new_password: str) -> User:
+        """Redefine a senha (gravando só o novo hash)."""
+        login = (login or "").strip()
+        user = (self.repos.users.by_email(login)
+                or self.repos.users.by_username(login))
+        if user is None:
+            raise NotFoundError("Usuário não encontrado.")
+        validate_registration_data(user.email, user.username, new_password)
+        user.password_hash = self.hasher.hash(new_password)
+        with self.repos.atomic():
+            self.repos.users.update(user)
+            self.repos.sessions.delete_for_user(user.id)  # derruba logins
+        return user
 
     def link_course(self, user: User, course_id: str) -> User:
         """Vincula um curso adicional (RF-07)."""

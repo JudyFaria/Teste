@@ -3,7 +3,7 @@
 from typing import Iterable, Optional
 
 from gradeflow.domain import repositories as ports
-from gradeflow.domain.accounts import User
+from gradeflow.domain.accounts import CourseLink, Role, User
 from gradeflow.domain.curriculum import Course, Curriculum, Discipline
 from gradeflow.domain.enrollment import Enrollment
 from gradeflow.domain.offering import ClassSection, SectionStatus
@@ -33,22 +33,34 @@ class _JsonRepo:
 
 
 class JsonUserRepository(_JsonRepo, ports.UserRepository):
+    """Usuários em duas coleções: perfil (``users``, em ``data/usuarios``)
+    e credenciais (``credentials``, em ``data/login``)."""
+
     collection_name = "users"
 
+    @property
+    def _credentials(self) -> dict:
+        return self.db.collection("credentials")
+
     def add(self, user: User) -> None:
-        self._put(user.id, m.user_to_doc(user))
+        with self.db.transaction():
+            self._col[user.id] = m.user_profile_to_doc(user)
+            self._credentials[user.id] = m.user_credentials_to_doc(user)
 
     update = add
 
     def get(self, user_id: str) -> Optional[User]:
-        doc = self._col.get(user_id)
-        return m.user_from_doc(doc) if doc else None
+        profile = self._col.get(user_id)
+        credentials = self._credentials.get(user_id)
+        if not profile or not credentials:
+            return None
+        return m.user_from_docs(profile, credentials)
 
     def _find(self, field: str, value: str) -> Optional[User]:
         value = (value or "").strip().lower()
-        for doc in self._col.values():
+        for user_id, doc in self._credentials.items():
             if doc[field].lower() == value:
-                return m.user_from_doc(doc)
+                return self.get(user_id)
         return None
 
     def by_email(self, email: str) -> Optional[User]:
@@ -57,9 +69,31 @@ class JsonUserRepository(_JsonRepo, ports.UserRepository):
     def by_username(self, username: str) -> Optional[User]:
         return self._find("username", username)
 
+    def list(self) -> list[User]:
+        users = [self.get(user_id) for user_id in self._col]
+        return sorted((u for u in users if u), key=lambda u: u.username)
+
     def registrations(self) -> set[str]:
         return {d["registration"] for d in self._col.values()
                 if d.get("registration")}
+
+
+def migrate_legacy_users(db: JsonDatabase) -> int:
+    """Separa login e perfil de usuários gravados no formato antigo
+    (tudo em ``users``). Retorna quantos usuários foram migrados."""
+    legacy = [d for d in db.collection("users").values()
+              if "password_hash" in d]
+    if not legacy:
+        return 0
+    repo = JsonUserRepository(db)
+    with db.transaction():
+        for doc in legacy:
+            repo.add(User(
+                id=doc["id"], email=doc["email"], username=doc["username"],
+                password_hash=doc["password_hash"], role=Role(doc["role"]),
+                registration=doc.get("registration"), cr=doc.get("cr"),
+                courses=[CourseLink(**c) for c in doc.get("courses", [])]))
+    return len(legacy)
 
 
 class JsonSessionRepository(_JsonRepo, ports.SessionRepository):
@@ -75,6 +109,12 @@ class JsonSessionRepository(_JsonRepo, ports.SessionRepository):
 
     def delete(self, token_hash: str) -> None:
         self._remove(token_hash)
+
+    def delete_for_user(self, user_id: str) -> None:
+        with self.db.transaction():
+            for key in [k for k, d in self._col.items()
+                        if d["user_id"] == user_id]:
+                del self._col[key]
 
 
 class JsonCourseRepository(_JsonRepo, ports.CourseRepository):

@@ -20,7 +20,9 @@ from gradeflow.domain.enrollment import Enrollment
 from gradeflow.domain.offering import ClassSection, TimeSlot, Weekday
 from gradeflow.domain.planning import build_plan
 from gradeflow.infrastructure import repositories as r
-from gradeflow.infrastructure.json_db import JsonDatabase
+from gradeflow.infrastructure.json_db import (
+    USERS_DIR, JsonDatabase, account_files,
+)
 from gradeflow.infrastructure.security import Pbkdf2PasswordHasher
 
 TERM = "2026.2"
@@ -266,8 +268,12 @@ def main() -> None:
                         help="apaga o banco existente antes de popular")
     args = parser.parse_args()
     path = Path(args.path)
-    if args.reset and path.exists():
-        path.unlink()
+    if args.reset:
+        users_dir = path.parent / USERS_DIR
+        for file in (path, *account_files(path.parent).values(),
+                     *users_dir.glob("*.json")):
+            if file.exists():
+                file.unlink()
     db = JsonDatabase(path)
     ensure_seeded(db, Pbkdf2PasswordHasher())
     print(f"Banco pronto em {path}")

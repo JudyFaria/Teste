@@ -16,15 +16,52 @@ uvicorn gradeflow.interfaces.api.app:app --reload
 # abra http://127.0.0.1:8000
 ```
 
-Na primeira execução o banco `data/gradeflow.json` é criado com dados de
-exemplo (ilustrativos, como no mapa de telas do SRS). Contas de exemplo:
+### Onde ficam os dados
 
-| Perfil       | Usuário       | Senha      |
-|--------------|---------------|------------|
-| Aluno        | `aluno`       | `aluno123` |
-| Coordenação  | `coordenacao` | `coord123` |
+| Caminho                        | Conteúdo                                                        |
+|--------------------------------|-----------------------------------------------------------------|
+| `data/grade_<curso>.json`      | grade de cada curso (fonte, gerada pelo scraper)                |
+| `data/dados_materias.json`     | disciplinas: nome, créditos, ementa, requisitos (fonte)         |
+| `data/login/credenciais.json`  | e-mail, usuário e hash da senha (PBKDF2-SHA256 com salt)        |
+| `data/login/sessoes.json`      | sessões abertas (só o hash SHA-256 do token)                    |
+| `data/usuarios/<id>.json`      | tudo de um usuário: perfil, cursos, planejamento (matérias por período), "falta cursar", planejamentos salvos e matrículas |
+| `data/gradeflow.json`          | oferta de turmas cadastrada pela coordenação                    |
 
-Para recriar o banco: `python -m gradeflow.infrastructure.seed --reset`.
+O catálogo (cursos, grades e disciplinas) não é copiado para o banco: a
+cada inicialização ele é lido direto de `grade_*.json` e
+`dados_materias.json`. São esses os cursos da lista do cadastro e do
+seletor da página principal. Para incluir um curso, rode o scraper dele e
+reinicie o servidor; se a grade de um curso mudar de ano, os alunos dele
+passam para a nova e só o planejamento desse curso é recriado.
+
+Os dados de cada usuário persistem entre sessões: ao entrar de novo, o
+planejamento, os salvos e as matrículas estão como foram deixados.
+`data/login/` e `data/usuarios/` são ignorados pelo git.
+
+Para usar os dados ilustrativos do SRS em vez dos reais, inicie com
+`GRADEFLOW_BOOTSTRAP=demo` (contas `aluno`/`aluno123` e
+`coordenacao`/`coord123`; os testes usam esse modo).
+
+Para recriar o banco de exemplo: `python -m gradeflow.infrastructure.seed --reset`
+(apaga também as contas).
+
+### Contas
+
+A senha em texto nunca é gravada. Alunos se cadastram pela tela de
+cadastro; para criar contas pelo terminal (inclusive de coordenação):
+
+```bash
+python -m gradeflow.infrastructure.contas criar --perfil coordenacao \
+    --email coord@puc-rio.br --usuario coord          # pede a senha
+python -m gradeflow.infrastructure.contas criar --email ana@puc-rio.br \
+    --usuario ana --curso cc                          # aluno
+python -m gradeflow.infrastructure.contas senha ana   # redefine a senha
+python -m gradeflow.infrastructure.contas listar
+```
+
+Redefinir a senha encerra as sessões abertas da conta. Bancos antigos (com
+os usuários dentro de `gradeflow.json`) são migrados automaticamente na
+inicialização.
 Para uma planilha de teste do "falta cursar", qualquer `.xlsx` com códigos de
 disciplina (ex.: `MAT1163`, `INF1021`) em qualquer célula serve.
 
@@ -36,17 +73,15 @@ precisam de `requests` e `beautifulsoup4`):
 ```bash
 python scrapers/grade_curso.py ciencia_computacao   # grade do curso
 python scrapers/info_disciplina.py                  # requisitos/ementas (lento)
-python -m gradeflow.infrastructure.import_puc \
-    data/grade_ciencia_computacao.json --curso cc   # carrega no banco
+# reinicie o servidor: o curso é lido sozinho
 ```
 
-O importador grava as disciplinas (pré-requisitos OU de E, co-requisitos,
-ementa) e a grade do curso. Com `--curso` de um curso existente, a grade
-importada substitui a anterior: os alunos passam para a nova grade e os
-planejamentos desse curso são recriados. Sem `--curso`, o id vem do nome do
-arquivo (`ciencia_computacao`). Requisitos que não são disciplinas ("118
-créditos", "nível 2") não são modelados. Com o servidor rodando, reinicie-o
-depois da importação (o banco fica em memória).
+Para conferir a carga e ver os avisos: `python -m gradeflow.infrastructure.import_puc`.
+
+A carga lê as disciplinas (pré-requisitos OU de E, co-requisitos, ementa)
+e a grade de cada curso; o id do curso vem do nome do arquivo
+(`grade_ciencia_computacao.json` → `ciencia_computacao`). Requisitos que não
+são disciplinas ("118 créditos", "nível 2") não são modelados.
 
 ### Variáveis de ambiente
 
@@ -56,6 +91,7 @@ depois da importação (o banco fica em memória).
 | `GRADEFLOW_TERM`           | `2026.2`              | Período letivo atual (catálogo/matrícula)|
 | `GRADEFLOW_SECURE_COOKIES` | desligado             | Cookie de sessão só por HTTPS            |
 | `GRADEFLOW_HTTPS_REDIRECT` | desligado             | Redireciona HTTP → HTTPS (RNF-10)        |
+| `GRADEFLOW_BOOTSTRAP`      | `puc`                 | Carga inicial: `puc`, `demo` ou `none`   |
 
 Em produção (RNF-10), rode atrás de HTTPS, por exemplo:
 `uvicorn ... --ssl-keyfile key.pem --ssl-certfile cert.pem` com

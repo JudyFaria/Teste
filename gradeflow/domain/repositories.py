@@ -28,6 +28,9 @@ class UserRepository(ABC):
     def by_username(self, username: str) -> Optional[User]: ...
 
     @abstractmethod
+    def list(self) -> list[User]: ...
+
+    @abstractmethod
     def registrations(self) -> set[str]: ...
 
 
@@ -41,6 +44,9 @@ class SessionRepository(ABC):
 
     @abstractmethod
     def delete(self, token_hash: str) -> None: ...
+
+    @abstractmethod
+    def delete_for_user(self, user_id: str) -> None: ...
 
 
 class CourseRepository(ABC):

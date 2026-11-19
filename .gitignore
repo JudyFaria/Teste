@@ -7,3 +7,6 @@ data/*.json
 data/*.tmp
 *.pem
 scrapers/
+# contas: hashes de senha, sessões e dados pessoais nunca vão para o git
+data/login/
+data/usuarios/

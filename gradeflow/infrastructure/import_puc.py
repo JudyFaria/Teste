@@ -11,10 +11,11 @@ dos alunos passam para a nova grade e os planejamentos e planejamentos
 salvos desse curso são descartados (referenciam códigos da grade antiga) e
 são recriados a partir da nova grade no próximo acesso.
 
-Uso::
+Na inicialização da aplicação, ``load_puc_data`` lê todos os
+``data/grade_<curso>.json`` direto dos arquivos (o catálogo fica só em
+memória, sem cópia no banco). Para conferir a carga e os avisos::
 
-    python -m gradeflow.infrastructure.import_puc \\
-        data/grade_ciencia_computacao.json --curso cc
+    python -m gradeflow.infrastructure.import_puc [data]
 """
 
 import argparse
@@ -147,72 +148,130 @@ def build_curriculum(course_id: str, grade: dict, raw: dict,
     return Curriculum(f"{course_id}-{year}", course_id, year, tuple(periods))
 
 
-def import_course(db: JsonDatabase, grade: dict, raw: dict, course_id: str,
-                  course_name: Optional[str] = None,
-                  level: CourseLevel = CourseLevel.GRADUACAO) -> list[str]:
-    """Grava disciplinas, curso e grade. Retorna os avisos da carga."""
+def build_course(grade: dict, raw: dict, course_id: str,
+                 course_name: Optional[str] = None,
+                 level: CourseLevel = CourseLevel.GRADUACAO):
+    """Monta disciplinas, curso e grade, sem gravar nada."""
     warnings: list[str] = []
     disciplines = build_disciplines(raw)
     curriculum = build_curriculum(course_id, grade, raw, disciplines,
                                   warnings)
     course = Course(course_id, course_name or grade.get("curso")
                     or course_id, level)
+    return disciplines, course, curriculum, warnings
 
+
+def _store_catalog(db: JsonDatabase, disciplines, course,
+                   curriculum) -> None:
+    col = db.collection("disciplines")
+    for disc in disciplines.values():
+        col[disc.id] = m.discipline_to_doc(disc)
+    db.collection("courses")[course.id] = m.course_to_doc(course)
+    curricula = db.collection("curricula")
+    for key in [k for k, d in curricula.items()
+                if d["course_id"] == course.id]:
+        del curricula[key]
+    curricula[curriculum.id] = m.curriculum_to_doc(curriculum)
+
+
+def _relink_students(db: JsonDatabase, course_id: str, curriculum_id: str,
+                     only_stale: bool) -> None:
+    """Passa os alunos do curso para a grade nova e descarta os
+    planejamentos (e salvos) deles nesse curso, que apontam para códigos
+    da grade antiga; o planejamento é recriado no próximo acesso.
+
+    ``only_stale``: mexe só em quem ainda está numa grade que mudou.
+    """
+    affected = set()
+    for user in db.collection("users").values():
+        for link in user.get("courses", []):
+            if link["course_id"] != course_id:
+                continue
+            if only_stale and link["curriculum_id"] == curriculum_id:
+                continue
+            link["curriculum_id"] = curriculum_id
+            affected.add(user["id"])
+    for name in ("plans", "saved_plans"):
+        items = db.collection(name)
+        for key in [k for k, d in items.items()
+                    if d["course_id"] == course_id
+                    and (not only_stale or d["student_id"] in affected)]:
+            del items[key]
+
+
+def import_course(db: JsonDatabase, grade: dict, raw: dict, course_id: str,
+                  course_name: Optional[str] = None,
+                  level: CourseLevel = CourseLevel.GRADUACAO) -> list[str]:
+    """Grava disciplinas, curso e grade, substituindo a grade anterior do
+    curso (com os planejamentos dela). Retorna os avisos da carga."""
+    disciplines, course, curriculum, warnings = build_course(
+        grade, raw, course_id, course_name, level)
     with db.transaction():
-        col = db.collection("disciplines")
-        for disc in disciplines.values():
-            col[disc.id] = m.discipline_to_doc(disc)
-        db.collection("courses")[course.id] = m.course_to_doc(course)
-
-        curricula = db.collection("curricula")
-        for key in [k for k, d in curricula.items()
-                    if d["course_id"] == course_id]:
-            del curricula[key]
-        curricula[curriculum.id] = m.curriculum_to_doc(curriculum)
-
-        for user in db.collection("users").values():
-            for link in user.get("courses", []):
-                if link["course_id"] == course_id:
-                    link["curriculum_id"] = curriculum.id
-        for name in ("plans", "saved_plans"):
-            items = db.collection(name)
-            for key in [k for k, d in items.items()
-                        if d["course_id"] == course_id]:
-                del items[key]
+        _store_catalog(db, disciplines, course, curriculum)
+        _relink_students(db, course_id, curriculum.id, only_stale=False)
     return warnings
+
+
+GRADE_PREFIX = "grade_"
+RAW_FILE = "dados_materias.json"
+STATUSES = ["AP", "CP", "CL", "EA", "LT", "RF", "RM"]
+CATALOG = ("courses", "curricula", "disciplines", "statuses")
+
+
+def _read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_puc_data(db: JsonDatabase,
+                  data_dir: Path) -> dict[str, list[str]]:
+    """Carrega o catálogo real de ``data_dir`` a cada inicialização: cada
+    ``grade_<curso>.json`` vira o curso ``<curso>``, com as disciplinas de
+    ``dados_materias.json``. Os arquivos dos scrapers são a fonte; o banco
+    deve tratar ``CATALOG`` como coleções voláteis (não as grava).
+
+    Alunos de um curso cuja grade mudou de ano passam para a nova e perdem
+    só o planejamento desse curso. Retorna os avisos de cada curso.
+    """
+    data_dir = Path(data_dir)
+    raw_path = data_dir / RAW_FILE
+    raw = _read_json(raw_path) if raw_path.exists() else {}
+    report: dict[str, list[str]] = {}
+    with db.transaction():
+        for name in CATALOG:
+            db.collection(name).clear()
+        statuses = db.collection("statuses")
+        for sigla in STATUSES:
+            statuses[sigla] = {"sigla": sigla, "descricao": sigla}
+        for path in sorted(data_dir.glob(f"{GRADE_PREFIX}*.json")):
+            course_id = path.stem.removeprefix(GRADE_PREFIX)
+            disciplines, course, curriculum, warnings = build_course(
+                _read_json(path), raw, course_id)
+            _store_catalog(db, disciplines, course, curriculum)
+            _relink_students(db, course_id, curriculum.id, only_stale=True)
+            report[course_id] = warnings
+    return report
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Importa a grade e as disciplinas reais da PUC-Rio.")
-    parser.add_argument("grade", type=Path,
-                        help="grade_<curso>.json gerado por grade_curso.py")
-    parser.add_argument("--disciplinas", type=Path,
-                        default=Path("data/dados_materias.json"),
-                        help="dados_materias.json de info_disciplina.py")
-    parser.add_argument("--curso", help="id do curso no GradeFlow (padrão: "
-                        "o nome do arquivo, ex. ciencia_computacao); use "
-                        "um id existente para substituir a grade dele")
-    parser.add_argument("--nome", help="nome do curso (padrão: o da página)")
-    parser.add_argument("--pos", action="store_true",
-                        help="curso de pós-graduação")
-    parser.add_argument("--db", type=Path,
-                        default=Path("data/gradeflow.json"))
+        description="Confere a carga dos dados reais da PUC-Rio (a "
+                    "aplicação carrega os arquivos sozinha ao iniciar).")
+    parser.add_argument("data_dir", type=Path, nargs="?",
+                        default=Path("data"))
     args = parser.parse_args()
 
-    grade = json.loads(args.grade.read_text(encoding="utf-8"))
-    raw = json.loads(args.disciplinas.read_text(encoding="utf-8"))
-    course_id = args.curso or args.grade.stem.removeprefix("grade_")
-    level = CourseLevel.POS if args.pos else CourseLevel.GRADUACAO
-
-    db = JsonDatabase(args.db)
-    warnings = import_course(db, grade, raw, course_id, args.nome, level)
-    curriculum = db.collection("curricula")[f"{course_id}-{grade['ano']}"]
-    total = sum(len(p["codes"]) for p in curriculum["periods"])
-    print(f"Curso '{course_id}' importado: grade {grade['ano']}, "
-          f"{len(curriculum['periods'])} períodos, {total} códigos.")
-    for warning in dict.fromkeys(warnings):
-        print(f"  aviso: {warning}")
+    db = JsonDatabase()
+    report = load_puc_data(db, args.data_dir)
+    if not report:
+        print(f"Nenhum grade_*.json em {args.data_dir}.")
+    for course_id, warnings in report.items():
+        cur = next(d for d in db.collection("curricula").values()
+                   if d["course_id"] == course_id)
+        total = sum(len(p["codes"]) for p in cur["periods"])
+        print(f"Curso '{course_id}': grade {cur['year']}, "
+              f"{len(cur['periods'])} períodos, {total} códigos.")
+        for warning in dict.fromkeys(warnings):
+            print(f"  aviso: {warning}")
 
 
 if __name__ == "__main__":
