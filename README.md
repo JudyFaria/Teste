@@ -1,2 +1,130 @@
-# Teste
-Testando o desenvolvimento da ia
+# GradeFlow
+
+Aplicação web para o aluno planejar os períodos que faltam cursar (grafo de
+disciplinas com pré e co-requisitos) e se matricular em turmas; e para a
+coordenação controlar a oferta de turmas. Implementa o SRS
+`GradeFlow_SRS.pdf` (v1.1).
+
+**Stack:** Python 3.11+ · FastAPI · HTML/CSS/JS puro (sem framework) ·
+banco local em JSON · pytest · flake8 (PEP 8).
+
+## Como executar
+
+```bash
+pip install -r requirements-dev.txt
+uvicorn gradeflow.interfaces.api.app:app --reload
+# abra http://127.0.0.1:8000
+```
+
+Na primeira execução o banco `data/gradeflow.json` é criado com dados de
+exemplo (ilustrativos, como no mapa de telas do SRS). Contas de exemplo:
+
+| Perfil       | Usuário       | Senha      |
+|--------------|---------------|------------|
+| Aluno        | `aluno`       | `aluno123` |
+| Coordenação  | `coordenacao` | `coord123` |
+
+Para recriar o banco: `python -m gradeflow.infrastructure.seed --reset`.
+Para uma planilha de teste do "falta cursar", qualquer `.xlsx` com códigos de
+disciplina (ex.: `MAT1163`, `INF1021`) em qualquer célula serve.
+
+### Variáveis de ambiente
+
+| Variável                   | Padrão                | Uso                                      |
+|----------------------------|-----------------------|------------------------------------------|
+| `GRADEFLOW_DB`             | `data/gradeflow.json` | Caminho do banco JSON                    |
+| `GRADEFLOW_TERM`           | `2026.2`              | Período letivo atual (catálogo/matrícula)|
+| `GRADEFLOW_SECURE_COOKIES` | desligado             | Cookie de sessão só por HTTPS            |
+| `GRADEFLOW_HTTPS_REDIRECT` | desligado             | Redireciona HTTP → HTTPS (RNF-10)        |
+
+Em produção (RNF-10), rode atrás de HTTPS, por exemplo:
+`uvicorn ... --ssl-keyfile key.pem --ssl-certfile cert.pem` com
+`GRADEFLOW_SECURE_COOKIES=1 GRADEFLOW_HTTPS_REDIRECT=1`.
+
+## Qualidade
+
+```bash
+pytest          # testes de domínio, aplicação e API
+flake8          # estilo PEP 8 (config em setup.cfg)
+```
+
+## Arquitetura (Clean Architecture + DDD)
+
+As dependências apontam sempre para dentro: `interfaces → application →
+domain`; `infrastructure` implementa as portas definidas nas camadas
+internas. O domínio não conhece FastAPI, JSON nem HTML (RNF-16).
+
+```
+gradeflow/
+├── domain/                 # Entidades, objetos de valor, regras (puro Python)
+│   ├── curriculum.py       # Curso, Grade, Período, Código curricular, Disciplina
+│   ├── planning.py         # Agregado Plan + PlanningPolicy (RN-04, RN-06, RN-15)
+│   ├── offering.py         # Turma, TimeSlot, choque de horário
+│   ├── enrollment.py       # Matrícula + EnrollmentPolicy (RN-10)
+│   ├── accounts.py         # Aluno/Coordenação, vínculo de cursos
+│   ├── saved_plans.py      # Planejamentos salvos (RN-12)
+│   ├── repositories.py     # Portas (interfaces) dos repositórios
+│   └── shared.py           # Erros de domínio, ids
+├── application/            # Casos de uso (orquestração, DTOs de saída)
+│   ├── accounts.py         # UC01: cadastro, login, sessão, cursos
+│   ├── planning.py         # UC02/UC03: grafo, optativas, eletivas, importação
+│   ├── enrollment.py       # UC03: catálogo/micro-horário e matrícula
+│   ├── saved_plans.py      # UC03: salvar/visualizar/restaurar
+│   ├── offering.py         # UC04: oferta de turmas e demanda
+│   └── ports.py            # Portas técnicas (hash, planilha, relógio)
+├── infrastructure/         # Adaptadores
+│   ├── json_db.py          # Banco JSON com transações e escrita atômica
+│   ├── repositories.py     # Repositórios JSON
+│   ├── mappers.py          # Entidade ↔ documento
+│   ├── security.py         # PBKDF2-SHA256 com salt (RNF-08)
+│   ├── xlsx_reader.py      # Leitura do .xlsx só como dado (RNF-11)
+│   └── seed.py             # Dados de exemplo
+└── interfaces/
+    ├── api/                # FastAPI: app, container (composição), rotas
+    └── web/static/         # SPA em HTML/CSS/JS puro
+tests/
+├── domain/                 # Regras isoladas
+├── application/            # Casos de uso com banco em memória
+└── api/                    # Ponta a ponta via HTTP
+```
+
+**Contextos delimitados:** Estrutura Curricular, Planejamento, Oferta,
+Matrícula e Contas. O `Plan` é o agregado central: toda movimentação passa
+pela `PlanningPolicy`, que valida por simulação antes de aplicar, de modo que
+nenhuma posição inválida é aceita (RNF-15).
+
+## Decisões de implementação
+
+Pontos que o SRS deixa em aberto e como foram resolvidos:
+
+- **Requisitos fora do planejamento contam como cursados.** Uma disciplina
+  exigida como pré/co-requisito que não está no grafo é considerada já
+  cursada (após importar o "falta cursar", é exatamente o que ele diz).
+- **Pré-requisitos alternativos:** cada disciplina guarda grupos de
+  pré-requisitos (OU de E), formato compatível com o scraper em `scrapers/`.
+- **Co-requisito:** pode ficar no mesmo período ou antes.
+- **Movimentação também protege dependentes:** mover uma disciplina para
+  depois de quem depende dela é recusado, com a mensagem explicando qual.
+- **Limite de créditos (RN-06):** bloqueia a ação que leva o período a 30 ou
+  mais *e* aumenta seus créditos; ações que reduzem não são bloqueadas.
+- **Formato do "falta cursar":** o SRS só exige `.xlsx`. O leitor procura
+  códigos de disciplina (`AAA0000`) em qualquer célula; códigos optativos são
+  marcados pendentes se o código ou uma das opções aparece. O menor período
+  pendente vira o "Período atual". Arquivo inválido não altera nada.
+- **Vagas** são derivadas das matrículas registradas (TBD-19), dentro de uma
+  transação, e verificadas de novo no momento da confirmação.
+- **Alertas da coordenação** (conflito de horário na mesma disciplina,
+  impacto em matrículas ao editar) retornam HTTP 409 e exigem confirmação.
+- **Sessão:** token aleatório em cookie HttpOnly; no banco só fica o hash.
+- **Status de turma** existe como entidade (siglas AP, CP, CL…), mas o SRS
+  não define o significado de cada sigla; nenhuma regra depende dele.
+- **Banco relacional:** o SRS cita um modelo relacional de 20 tabelas; por
+  requisito deste projeto foi usado banco JSON local. As coleções espelham as
+  tabelas (cursos, grades, disciplinas, turmas, falta_cursar, planos…), e
+  trocar o banco exige só novos repositórios.
+
+## Fora do escopo
+
+- Integração real com o SAU (simulada, conforme o SRS).
+- Importar grades reais a partir dos scripts em `scrapers/` (os dados já têm
+  formato compatível; falta um adaptador de carga).
