@@ -6,3 +6,4 @@ venv/
 data/*.json
 data/*.tmp
 *.pem
+scrapers/

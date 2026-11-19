@@ -113,8 +113,8 @@ def main():
     
     print("Iniciando scraper de pré-requisitos...")
 
-    caminho_lista = Path("assets/lista_materias.json")
-    caminho_saida = Path("assets/dados_materias.json")
+    caminho_lista = Path("data/lista_materias.json")
+    caminho_saida = Path("data/dados_materias.json")
 
     # carrega a lista gerada
     try:
@@ -128,7 +128,7 @@ def main():
     codigos_processados = set()
 
     # soma os códigos pedidos por alunos (via exportar_pedidos.py)
-    caminho_fila = Path("assets/fila_scraping.json")
+    caminho_fila = Path("data/fila_scraping.json")
     if caminho_fila.exists():
         with open(caminho_fila, "r", encoding="utf-8") as file:
             fila_pedidos = json.load(file)

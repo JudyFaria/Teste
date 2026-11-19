@@ -74,6 +74,57 @@ def extrair_periodo_curriculo_atual(html_content):
     return dict(sorted(mapeamento.items())), rotulo
 
 
+padrao_rotulo = re.compile(r'Periodiza\S*\s*-\s*(.+?)\s*\(Curr\S*\s+(\d{4})\)',
+                           re.IGNORECASE)
+
+
+def extrair_grade_completa(html_content):
+    """
+    Grade do currículo atual linha a linha, como a página mostra: cada
+    período com seus códigos, nome e créditos -- inclusive códigos que se
+    repetem (ex: ELO0900 em três períodos com créditos diferentes). Linhas
+    de "PERÍODO LETIVO INDETERMINADO" vão para 'sem_periodo'.
+    """
+    soup = BeautifulSoup(html_content, 'html.parser')
+    tabelas = soup.find_all('table', class_='ccg_tabela_periodizacao')
+    tabela_atual, rotulo = _tabela_curriculo_atual(tabelas)
+
+    match_rotulo = padrao_rotulo.search(rotulo or '')
+    grade = {
+        "curso": match_rotulo.group(1).strip() if match_rotulo else None,
+        "ano": int(match_rotulo.group(2)) if match_rotulo else None,
+        "rotulo": rotulo,
+        "periodos": [],
+        "sem_periodo": [],
+    }
+    destino = None
+    for linha in tabela_atual.find_all('tr'):
+        colunas = [c.get_text(' ', strip=True).replace('\xa0', ' ')
+                   for c in linha.find_all('td')]
+        if not colunas:
+            continue
+        if len(colunas) == 1:
+            match_periodo = padrao_periodo.search(colunas[0])
+            if match_periodo:
+                destino = {"numero": int(match_periodo.group(1)),
+                           "codigos": []}
+                grade["periodos"].append(destino)
+            elif 'INDETERMINADO' in colunas[0].upper():
+                destino = {"codigos": grade["sem_periodo"]}
+            continue
+        codigo = colunas[0].strip()
+        if not padrao_codigo.match(codigo) or destino is None:
+            continue
+        nome = ' '.join(colunas[1].split()) if len(colunas) > 1 else ''
+        creditos = colunas[2].strip() if len(colunas) > 2 else ''
+        destino["codigos"].append({
+            "codigo": codigo,
+            "nome": nome,
+            "creditos": int(creditos) if creditos.isdigit() else None,
+        })
+    return grade
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Captura código->período do currículo atual de um curso da PUC-Rio."
@@ -89,13 +140,20 @@ if __name__ == "__main__":
     html = buscar_html_do_curso(slug)
     periodos, rotulo_curriculo = extrair_periodo_curriculo_atual(html)
 
-    caminho_periodos = f"assets/periodos_curriculo_atual_{slug}.json"
+    caminho_periodos = f"data/periodos_curriculo_atual_{slug}.json"
     with open(caminho_periodos, "w", encoding="utf-8") as file:
         json.dump(periodos, file, ensure_ascii=False, indent=4)
 
+    # Grade completa (créditos de cada vaga, códigos repetidos), usada pelo
+    # importador do GradeFlow (gradeflow.infrastructure.import_puc).
+    caminho_grade = f"data/grade_{slug}.json"
+    with open(caminho_grade, "w", encoding="utf-8") as file:
+        json.dump(extrair_grade_completa(html), file, ensure_ascii=False,
+                  indent=4)
+
     # Acrescenta os códigos descobertos na lista central de matérias, sem
     # apagar o que já estava lá (de execuções anteriores/outros cursos).
-    caminho_lista = Path("assets/lista_materias.json")
+    caminho_lista = Path("data/lista_materias.json")
     codigos_existentes = set()
     if caminho_lista.exists():
         with open(caminho_lista, "r", encoding="utf-8") as file:
@@ -109,6 +167,7 @@ if __name__ == "__main__":
 
     print(f"Currículo usado pro período: '{rotulo_curriculo}'")
     print(f"{len(periodos)} matérias com período salvas em '{caminho_periodos}'.")
+    print(f"Grade completa salva em '{caminho_grade}'.")
     print(
         f"{len(codigos_novos)} código(s) novo(s) acrescentado(s) em 'lista_materias.json' "
         f"({len(codigos_finais)} no total)."

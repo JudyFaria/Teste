@@ -28,6 +28,26 @@ Para recriar o banco: `python -m gradeflow.infrastructure.seed --reset`.
 Para uma planilha de teste do "falta cursar", qualquer `.xlsx` com códigos de
 disciplina (ex.: `MAT1163`, `INF1021`) em qualquer célula serve.
 
+### Dados reais da PUC-Rio
+
+Os scrapers em `scrapers/` gravam em `data/` (rode da raiz do projeto;
+precisam de `requests` e `beautifulsoup4`):
+
+```bash
+python scrapers/grade_curso.py ciencia_computacao   # grade do curso
+python scrapers/info_disciplina.py                  # requisitos/ementas (lento)
+python -m gradeflow.infrastructure.import_puc \
+    data/grade_ciencia_computacao.json --curso cc   # carrega no banco
+```
+
+O importador grava as disciplinas (pré-requisitos OU de E, co-requisitos,
+ementa) e a grade do curso. Com `--curso` de um curso existente, a grade
+importada substitui a anterior: os alunos passam para a nova grade e os
+planejamentos desse curso são recriados. Sem `--curso`, o id vem do nome do
+arquivo (`ciencia_computacao`). Requisitos que não são disciplinas ("118
+créditos", "nível 2") não são modelados. Com o servidor rodando, reinicie-o
+depois da importação (o banco fica em memória).
+
 ### Variáveis de ambiente
 
 | Variável                   | Padrão                | Uso                                      |
@@ -102,6 +122,10 @@ Pontos que o SRS deixa em aberto e como foram resolvidos:
   cursada (após importar o "falta cursar", é exatamente o que ele diz).
 - **Pré-requisitos alternativos:** cada disciplina guarda grupos de
   pré-requisitos (OU de E), formato compatível com o scraper em `scrapers/`.
+- **Alternativas de pré-requisito de outros currículos** (códigos antigos,
+  outros cursos) são ignoradas: só vale a alternativa cujas disciplinas são
+  da grade do aluno ou estão no planejamento. Sem isso, um código antigo
+  ausente do planejamento contaria como cursado e liberaria o requisito.
 - **Co-requisito:** pode ficar no mesmo período ou antes.
 - **Movimentação também protege dependentes:** mover uma disciplina para
   depois de quem depende dela é recusado, com a mensagem explicando qual.
@@ -126,5 +150,3 @@ Pontos que o SRS deixa em aberto e como foram resolvidos:
 ## Fora do escopo
 
 - Integração real com o SAU (simulada, conforme o SRS).
-- Importar grades reais a partir dos scripts em `scrapers/` (os dados já têm
-  formato compatível; falta um adaptador de carga).

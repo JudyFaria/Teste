@@ -154,6 +154,7 @@ class PlanningPolicy:
                  disciplines: Mapping[str, Discipline]) -> None:
         self.curriculum = curriculum
         self.disciplines = disciplines
+        self._curriculum_ids = curriculum.discipline_ids()
 
     # ----------------------------------------------------------- consultas
     def discipline(self, discipline_id: str) -> Discipline:
@@ -207,17 +208,31 @@ class PlanningPolicy:
     def _group_ok(group, period: int, pos: Mapping[str, int]) -> bool:
         return all(r not in pos or pos[r] < period for r in group)
 
+    def relevant_prerequisites(self, disc: Discipline,
+                               pos: Mapping[str, int]) -> list:
+        """Alternativas de pré-requisito que valem para esta grade.
+
+        Uma alternativa só conta se todas as suas disciplinas são da grade
+        do aluno ou estão no planejamento. Alternativas com disciplinas de
+        outros currículos (códigos antigos, outros cursos) não seriam
+        cursadas pelo aluno e, pela convenção "fora do planejamento =
+        cursada", satisfariam o requisito sozinhas.
+        """
+        return [g for g in disc.prerequisites
+                if all(r in self._curriculum_ids or r in pos for r in g)]
+
     def _prereq_violation(self, disc: Discipline, period: int,
                           pos: Mapping[str, int]) -> Optional[str]:
         """Primeiro pré-requisito não atendido, ou None."""
-        if not disc.prerequisites:
+        groups = self.relevant_prerequisites(disc, pos)
+        if not groups:
             return None
-        if any(self._group_ok(g, period, pos) for g in disc.prerequisites):
+        if any(self._group_ok(g, period, pos) for g in groups):
             return None
-        for req in disc.prerequisites[0]:
+        for req in groups[0]:
             if req in pos and pos[req] >= period:
                 return req
-        return disc.prerequisites[0][0]
+        return groups[0][0]
 
     def placement_violations(self, plan: Plan, discipline_id: str,
                              period: int,

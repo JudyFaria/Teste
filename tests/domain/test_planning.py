@@ -251,3 +251,24 @@ def test_remove_elective_returns_credits(plan, policy):
     policy.remove_elective(plan, item_of(plan, "LIV1").id)
     assert policy.item_credits(plan, holder) == 12
     assert not plan.contains("LIV1")
+
+
+def test_prerequisite_alternative_outside_curriculum_is_ignored():
+    """Alternativa só com disciplina de outro currículo (código antigo) não
+    satisfaz o requisito sozinha."""
+    discs = {d.id: d for d in [
+        disc("OLD"), disc("PRG"), disc("ED", pre=[["OLD"], ["PRG"]]),
+    ]}
+    cur = curriculum([normal("a", "PRG")], [normal("b", "ED")])
+    plan = build_plan("s", cur)
+    with pytest.raises(MoveRejected) as err:
+        PlanningPolicy(cur, discs).move(plan, plan.items[1].id, 0)
+    assert err.value.details["relacionadas"] == ["PRG"]
+
+
+def test_prerequisite_only_outside_curriculum_counts_as_done():
+    discs = {d.id: d for d in [disc("OLD"), disc("X", pre=["OLD"])]}
+    cur = curriculum([normal("a", "X")])
+    plan = build_plan("s", cur)
+    PlanningPolicy(cur, discs).move(plan, plan.items[0].id, 2)
+    assert plan.items[0].period == 2
