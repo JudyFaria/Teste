@@ -27,6 +27,19 @@ STATUS = [
 ]
 
 
+class RevalidatedStaticFiles(StaticFiles):
+    """Arquivos estáticos que o navegador sempre revalida (ETag).
+
+    Sem ``Cache-Control`` o navegador usa cache heurístico e pode continuar
+    executando JS/CSS antigos depois de uma atualização.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def _status_for(error: shared.DomainError) -> int:
     for cls, status in STATUS:
         if isinstance(error, cls):
@@ -59,11 +72,13 @@ def create_app(settings: Optional[Settings] = None,
     app.include_router(auth.router)
     app.include_router(student.router)
     app.include_router(admin.router)
-    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=WEB_DIR),
+              name="static")
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(WEB_DIR / "index.html")
+        return FileResponse(WEB_DIR / "index.html",
+                            headers={"Cache-Control": "no-cache"})
 
     return app
 

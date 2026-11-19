@@ -15,9 +15,11 @@ export async function renderCatalog(root, ctx) {
   const courseId = ctx.state.courseId;
   let data = await api.catalog(courseId);
   let preview = null; // { section, discipline, conflicts: [sectionCode] }
+  const collapsed = new Set(); // disciplinas com a lista de turmas recolhida
 
   const message = h('div');
   const list = h('div');
+  const listTools = h('div', { class: 'catalog-tools' });
   const week = h('div', { class: 'week', 'aria-label': 'Grade semanal' });
   const totals = h('div');
 
@@ -28,7 +30,7 @@ export async function renderCatalog(root, ctx) {
         h('div', { class: 'subtitle' },
           `Período atual (${data.term}) · disciplinas do seu planejamento, com horários e vagas`))),
     message,
-    h('div', { class: 'catalog' }, list, week),
+    h('div', { class: 'catalog' }, h('div', {}, listTools, list), week),
     h('div', { class: 'footer-bar' },
       totals,
       h('div', { class: 'spacer' }),
@@ -41,6 +43,11 @@ export async function renderCatalog(root, ctx) {
     } else {
       list.replaceChildren(...data.disciplines.map(disciplineBox));
     }
+    const ids = data.disciplines.filter((d) => !d.no_sections).map((d) => d.discipline_id);
+    listTools.replaceChildren(...(ids.length > 1 ? [
+      h('button', { class: 'btn link small', onclick: () => { collapsed.clear(); draw(); } }, 'Expandir todas'),
+      h('button', { class: 'btn link small', onclick: () => { ids.forEach((id) => collapsed.add(id)); draw(); } }, 'Recolher todas'),
+    ] : []));
     totals.textContent = `${data.total_disciplines} disciplinas · ${data.total_credits} créditos no período atual`;
     if (data.clashes.length) {
       message.replaceChildren(alertBox(`Choque de horário entre as turmas escolhidas: ${data.clashes.map((c) => c.message).join('; ')}.`));
@@ -49,10 +56,28 @@ export async function renderCatalog(root, ctx) {
   }
 
   function disciplineBox(disc) {
-    const box = h('div', { class: 'disc-box', dataset: { discipline: disc.discipline_id } },
-      h('header', {}, disc.name, h('span', {}, `${disc.credits} créditos`)));
+    const id = disc.discipline_id;
     if (disc.no_sections) {
-      box.append(h('div', { class: 'empty-sections' }, 'Sem turmas disponíveis neste período.'));
+      return h('div', { class: 'disc-box', dataset: { discipline: id } },
+        h('header', {}, h('span', { class: 'disc-title' }, disc.name), h('span', {}, `${disc.credits} créditos`)),
+        h('div', { class: 'empty-sections' }, 'Sem turmas disponíveis neste período.'));
+    }
+    const isCollapsed = collapsed.has(id);
+    const chosen = disc.sections.find((s) => s.selected);
+    const box = h('div', { class: `disc-box ${isCollapsed ? 'collapsed' : ''}`, dataset: { discipline: id } },
+      h('header', {},
+        h('button', {
+          class: 'disc-toggle', type: 'button', 'aria-expanded': String(!isCollapsed),
+          title: isCollapsed ? 'Mostrar turmas' : 'Ocultar turmas',
+          onclick: () => { if (isCollapsed) collapsed.delete(id); else collapsed.add(id); draw(); },
+        },
+        h('span', { class: 'chevron', 'aria-hidden': 'true' }, isCollapsed ? '▸' : '▾'),
+        h('span', { class: 'disc-title' }, disc.name)),
+        h('span', {}, `${disc.credits} créditos`)));
+    if (isCollapsed) {
+      box.append(h('div', { class: 'disc-summary' }, chosen
+        ? `Turma ${chosen.code} · ${chosen.schedule}`
+        : `${disc.sections.length} turma(s) · nenhuma escolhida`));
       return box;
     }
     for (const s of disc.sections) {
@@ -105,6 +130,7 @@ export async function renderCatalog(root, ctx) {
           class: 'btn primary',
           onclick: () => {
             close();
+            if (collapsed.delete(disc.discipline_id)) draw();
             const box = list.querySelector(`[data-discipline="${disc.discipline_id}"]`);
             box?.classList.add('focus');
             box?.scrollIntoView({ behavior: 'smooth', block: 'center' });

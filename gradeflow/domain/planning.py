@@ -21,7 +21,7 @@ from gradeflow.domain.shared import (
     DomainError, NotFoundError, new_id, period_label,
 )
 
-CREDIT_LIMIT = 30          # créditos do período devem ser < 30 (RN-06)
+CREDIT_LIMIT = 30          # máximo de créditos por período, inclusive (RN-06)
 MAX_FREE_ELECTIVE = 12     # RN-15
 MAX_ORIENTATION_ELECTIVE = 16
 MIN_COLUMNS = 5
@@ -284,16 +284,16 @@ class PlanningPolicy:
 
     def _check_credits(self, original: Plan, simulated: Plan,
                        period: int) -> None:
-        """Bloqueia a ação que leve o período a 30 créditos ou mais.
+        """Bloqueia a ação que leve o período a mais de 30 créditos.
 
         Ações que não aumentam os créditos do período não são bloqueadas.
         """
         total = self.period_credits(simulated, period)
-        if (total >= CREDIT_LIMIT
+        if (total > CREDIT_LIMIT
                 and total > self.period_credits(original, period)):
             raise MoveRejected(
                 f"O {period_label(period)} ficaria com {total} créditos. "
-                f"Cada período deve ter menos de {CREDIT_LIMIT} créditos; "
+                f"Cada período pode ter no máximo {CREDIT_LIMIT} créditos; "
                 "mova outra disciplina antes.",
                 "creditos", [], period)
 

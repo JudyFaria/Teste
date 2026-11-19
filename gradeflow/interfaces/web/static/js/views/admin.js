@@ -43,7 +43,30 @@ export async function renderAdmin(root) {
   // ------------------------------------------------------------- turmas
   // Filtros mantidos ao trocar de aba/período.
   const filters = { query: '', depts: [], day: '' };
-  const PAGE = 200;
+  const PAGE = 100;
+
+  // Paginação numerada: ‹ 1 … 4 5 6 … 20 ›
+  function pager(total, page, go) {
+    const pages = Math.ceil(total / PAGE);
+    if (pages <= 1) return null;
+    const nums = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    const items = [];
+    nums.forEach((n, i) => {
+      if (i && n - nums[i - 1] > 1) items.push(h('span', { class: 'pager-gap' }, '…'));
+      items.push(h('button', {
+        class: `btn small ${n === page ? 'active' : ''}`, type: 'button',
+        'aria-current': n === page ? 'page' : null, onclick: () => go(n),
+      }, String(n)));
+    });
+    return h('nav', { class: 'pager', 'aria-label': 'Paginação' },
+      h('button', { class: 'btn small', type: 'button', disabled: page === 1, onclick: () => go(page - 1), 'aria-label': 'Página anterior' }, '‹ Anterior'),
+      ...items,
+      h('button', { class: 'btn small', type: 'button', disabled: page === pages, onclick: () => go(page + 1), 'aria-label': 'Próxima página' }, 'Próxima ›'));
+  }
+  const pageRange = (total, page) => {
+    const from = (page - 1) * PAGE;
+    return [from, Math.min(from + PAGE, total)];
+  };
 
   function deptPicker(departments, onchange) {
     const summary = h('summary', { class: 'btn' });
@@ -85,12 +108,13 @@ export async function renderAdmin(root) {
     const tableBox = h('div', { class: 'table-wrap' });
     const panel = h('div');
     let rows = [];
-    let shown = PAGE;
+    let page = 1;
 
     const drawTable = () => {
-      const visible = rows.slice(0, shown);
-      count.textContent = rows.length > visible.length
-        ? `Mostrando ${visible.length} de ${rows.length} turmas.`
+      const [from, to] = pageRange(rows.length, page);
+      const visible = rows.slice(from, to);
+      count.textContent = rows.length > PAGE
+        ? `Mostrando ${from + 1}–${to} de ${rows.length} turmas.`
         : `${rows.length} turma(s).`;
       tableBox.replaceChildren(rows.length
         ? h('table', {},
@@ -105,13 +129,11 @@ export async function renderAdmin(root) {
             h('td', {}, r.enrolled),
             h('td', {}, h('button', { class: 'btn small', onclick: () => { editing = r; drawTable(); drawPanel(panel, load); } }, 'Editar'))))))
         : alertBox('Nenhuma turma encontrada com esses filtros.', 'info'),
-      rows.length > shown
-        ? h('button', { class: 'btn', style: 'margin-top:10px', onclick: () => { shown += PAGE; drawTable(); } }, 'Mostrar mais')
-        : null);
+      pager(rows.length, page, (n) => { page = n; drawTable(); count.scrollIntoView({ block: 'nearest' }); }));
     };
     const load = async () => {
       rows = await api.admin.sections(term, filters);
-      shown = PAGE;
+      page = 1;
       drawTable();
     };
     let timer;
@@ -266,23 +288,23 @@ export async function renderAdmin(root) {
     });
     const sortSelect = h('select', {
       'aria-label': 'Ordenar por',
-      onchange: (e) => { [demandState.sort, demandState.dir] = e.target.value.split(':'); drawTable(); },
+      onchange: (e) => { [demandState.sort, demandState.dir] = e.target.value.split(':'); page = 1; drawTable(); },
     }, SORT_PRESETS.map(([v, label]) => h('option', { value: v, selected: v === `${demandState.sort}:${demandState.dir}` }, `Ordenar: ${label}`)));
     const onlyBox = h('label', { class: 'check inline' },
-      h('input', { type: 'checkbox', checked: demandState.onlyEnrolled, onchange: (e) => { demandState.onlyEnrolled = e.target.checked; drawTable(); } }),
+      h('input', { type: 'checkbox', checked: demandState.onlyEnrolled, onchange: (e) => { demandState.onlyEnrolled = e.target.checked; page = 1; drawTable(); } }),
       ' Só com matrículas');
     const viewTabs = h('div', { class: 'tabs small' });
     const summaryBox = h('div', { class: 'stats' });
     const count = h('p', { class: 'hint' });
     const tableBox = h('div', { class: 'table-wrap' });
     let data = { by_discipline: [], by_section: [], summary: {} };
-    let shown = PAGE;
+    let page = 1;
 
     function drawViewTabs() {
       viewTabs.replaceChildren(
         ...[['disciplina', 'Por disciplina'], ['turma', 'Por turma']].map(([v, label]) => h('button', {
           class: `btn small ${demandState.view === v ? 'active' : ''}`,
-          onclick: () => { demandState.view = v; shown = PAGE; drawViewTabs(); drawTable(); },
+          onclick: () => { demandState.view = v; page = 1; drawViewTabs(); drawTable(); },
         }, label)));
     }
 
@@ -306,6 +328,7 @@ export async function renderAdmin(root) {
             if (active) demandState.dir = demandState.dir === 'asc' ? 'desc' : 'asc';
             else { demandState.sort = key; demandState.dir = ['name', 'department'].includes(key) ? 'asc' : 'desc'; }
             sortSelect.value = `${demandState.sort}:${demandState.dir}`;
+            page = 1;
             drawTable();
           },
         }, label + arrow));
@@ -316,9 +339,12 @@ export async function renderAdmin(root) {
       let rows = byDisc ? data.by_discipline : data.by_section;
       if (demandState.onlyEnrolled) rows = rows.filter((r) => r.enrolled > 0);
       rows = sortRows(rows);
-      const visible = rows.slice(0, shown);
-      count.textContent = rows.length > visible.length
-        ? `Mostrando ${visible.length} de ${rows.length}.` : `${rows.length} resultado(s).`;
+      const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+      if (page > pages) page = pages;
+      const [from, to] = pageRange(rows.length, page);
+      const visible = rows.slice(from, to);
+      count.textContent = rows.length > PAGE
+        ? `Mostrando ${from + 1}–${to} de ${rows.length}.` : `${rows.length} resultado(s).`;
       const cols = byDisc
         ? [['name', 'Disciplina'], ['department', 'Depto.'], ['sections', 'Turmas'], ['enrolled', 'Matrículas'],
           ['capacity', 'Vagas ofertadas'], ['available', 'Vagas livres'], ['occupancy', 'Ocupação']]
@@ -336,14 +362,12 @@ export async function renderAdmin(root) {
                 h('td', {}, r.enrolled), h('td', {}, r.capacity), h('td', {}, r.available), occupancyCell(r.occupancy),
                 h('td', {}, r.registrations.join(', ') || '—'))))))
           : alertBox('Nenhum resultado com esses filtros.', 'info'),
-        rows.length > shown
-          ? h('button', { class: 'btn', style: 'margin-top:10px', onclick: () => { shown += PAGE; drawTable(); } }, 'Mostrar mais')
-          : null);
+        pager(rows.length, page, (n) => { page = n; drawTable(); count.scrollIntoView({ block: 'nearest' }); }));
     }
 
     const load = async () => {
       data = await api.admin.demand(term, filters);
-      shown = PAGE;
+      page = 1;
       drawSummary();
       drawTable();
     };

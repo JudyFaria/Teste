@@ -133,7 +133,7 @@ def test_alternative_prerequisite_groups(plan, policy):
     assert pf.period == 2
 
 
-def test_credit_limit_blocks_reaching_30():
+def test_credit_limit_blocks_exceeding_30():
     discs = dict(DISCS)
     cur = curriculum(
         [normal("a", "BIG"), normal("b", "LIV1"), normal("c", "LIV2"),
@@ -145,18 +145,18 @@ def test_credit_limit_blocks_reaching_30():
     with pytest.raises(MoveRejected) as exc:
         pol.move(plan, item_of(plan, "LIV3").id, 0)  # 26 + 6 = 32
     assert exc.value.details["tipo"] == "creditos"
-    assert "menos de 30" in exc.value.message
+    assert "no máximo 30" in exc.value.message
 
 
-def test_credit_limit_exactly_30_is_blocked_and_29_allowed():
-    discs = {d.id: d for d in [disc("A", 25), disc("B", 5), disc("C", 4)]}
+def test_credit_limit_exactly_30_is_allowed_and_31_blocked():
+    discs = {d.id: d for d in [disc("A", 25), disc("B", 5), disc("C", 6)]}
     cur = curriculum([normal("a", "A")], [normal("b", "B"), normal("c", "C")])
     plan = build_plan("x", cur)
     pol = PlanningPolicy(cur, discs)
     with pytest.raises(MoveRejected):
-        pol.move(plan, item_of(plan, "B").id, 0)  # 30
-    pol.move(plan, item_of(plan, "C").id, 0)  # 29
-    assert pol.period_credits(plan, 0) == 29
+        pol.move(plan, item_of(plan, "C").id, 0)  # 31
+    pol.move(plan, item_of(plan, "B").id, 0)  # 30
+    assert pol.period_credits(plan, 0) == 30
 
 
 def test_moves_are_reversible(plan, policy):

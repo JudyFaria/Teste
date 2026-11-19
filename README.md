@@ -187,8 +187,10 @@ Pontos que o SRS deixa em aberto e como foram resolvidos:
 - **Co-requisito:** pode ficar no mesmo período ou antes.
 - **Movimentação também protege dependentes:** mover uma disciplina para
   depois de quem depende dela é recusado, com a mensagem explicando qual.
-- **Limite de créditos (RN-06):** bloqueia a ação que leva o período a 30 ou
-  mais *e* aumenta seus créditos; ações que reduzem não são bloqueadas.
+- **Limite de créditos (RN-06):** 30 créditos é o máximo permitido por período
+  (o SRS pede "menos de 30"; ajustado para aceitar exatamente 30). Bloqueia a
+  ação que leva o período a mais de 30 *e* aumenta seus créditos; ações que
+  reduzem não são bloqueadas.
 - **Formato do "falta cursar":** o SRS só exige `.xlsx`. O leitor procura
   códigos de disciplina (`AAA0000`) em qualquer célula; códigos optativos são
   marcados pendentes se o código ou uma das opções aparece. O menor período
